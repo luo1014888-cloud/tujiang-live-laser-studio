@@ -32,6 +32,53 @@ jobs:
           }
           "PROJECT_DIR=$project" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
+      - name: Fix Windows port-conflict regression test
+        shell: pwsh
+        run: |
+          $testPath = Join-Path $env:PROJECT_DIR "scripts/test-lan-stream-server.js"
+          $source = Get-Content -LiteralPath $testPath -Raw
+          $oldBlock = @'
+          const blocker = net.createServer();
+          await new Promise((resolve, reject) => {
+            blocker.once('error', reject);
+            blocker.listen(0, '127.0.0.1', resolve);
+          });
+          const occupiedPort = blocker.address().port;
+          const conflictRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'live-laser-lan-conflict-'));
+          const conflictServer = new LanHlsServer({ outputRoot: conflictRoot, ffmpegPath });
+          const conflict = await conflictServer.start({ port: occupiedPort });
+          assert.equal(conflict.ok, false, 'port conflict must be reported');
+          assert.equal(conflictServer.isRunning(), false);
+          await conflictServer.stop();
+          await new Promise(resolve => blocker.close(resolve));
+          await fs.rm(conflictRoot, { recursive: true, force: true });
+          '@
+          $newBlock = @'
+          const blocker = net.createServer();
+          await new Promise((resolve, reject) => {
+            blocker.once('error', reject);
+            blocker.listen(0, '0.0.0.0', resolve);
+          });
+          const occupiedPort = blocker.address().port;
+          const conflictRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'live-laser-lan-conflict-'));
+          const conflictServer = new LanHlsServer({ outputRoot: conflictRoot, ffmpegPath });
+          try {
+            const conflict = await conflictServer.start({ port: occupiedPort });
+            assert.equal(conflict.ok, false, 'port conflict must be reported');
+            assert.equal(conflictServer.isRunning(), false);
+          } finally {
+            await conflictServer.stop();
+            await new Promise(resolve => blocker.close(resolve));
+            await fs.rm(conflictRoot, { recursive: true, force: true });
+          }
+          '@
+          if (!$source.Contains($oldBlock)) {
+            throw "Expected port-conflict test block was not found exactly; refusing an unsafe patch."
+          }
+          $source = $source.Replace($oldBlock, $newBlock)
+          [System.IO.File]::WriteAllText($testPath, $source, [System.Text.UTF8Encoding]::new($false))
+          Write-Host "Patched port-conflict test to bind the same wildcard interface and guarantee cleanup."
+
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
