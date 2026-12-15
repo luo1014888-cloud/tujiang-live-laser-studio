@@ -65,6 +65,28 @@ jobs:
           [System.IO.File]::WriteAllText($testPath, $source, [System.Text.UTF8Encoding]::new($false))
           Write-Host "Patched Windows port-conflict regression test with wildcard binding and guaranteed cleanup."
 
+      - name: Normalize electron-builder Windows installer configuration
+        shell: pwsh
+        run: |
+          $packagePath = Join-Path $env:PROJECT_DIR "package.json"
+          $package = Get-Content -LiteralPath $packagePath -Raw | ConvertFrom-Json
+          if (!$package.build.win) { throw "build.win configuration is missing." }
+          if (!$package.build.nsis) { throw "build.nsis configuration is missing." }
+          foreach ($key in @("installerIcon", "uninstallerIcon")) {
+            $value = $package.build.win.$key
+            if ($value) {
+              if (!$package.build.nsis.$key) { $package.build.nsis | Add-Member -NotePropertyName $key -NotePropertyValue $value }
+              $package.build.win.PSObject.Properties.Remove($key)
+            }
+          }
+          $json = $package | ConvertTo-Json -Depth 100
+          [System.IO.File]::WriteAllText($packagePath, $json, [System.Text.UTF8Encoding]::new($false))
+          $check = Get-Content -LiteralPath $packagePath -Raw | ConvertFrom-Json
+          foreach ($key in @("installerIcon", "uninstallerIcon")) {
+            if ($check.build.win.PSObject.Properties.Name -contains $key) { throw "Invalid $key remains under build.win." }
+          }
+          Write-Host "Windows installer icon settings moved to the NSIS configuration."
+
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
