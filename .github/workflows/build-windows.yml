@@ -72,6 +72,9 @@ jobs:
             await fs.rm(conflictRoot, { recursive: true, force: true });
           }
           '@
+          $source = $source -replace "`r`n", "`n"
+          $oldBlock = $oldBlock -replace "`r`n", "`n"
+          $newBlock = $newBlock -replace "`r`n", "`n"
           if (!$source.Contains($oldBlock)) {
             throw "Expected port-conflict test block was not found exactly; refusing an unsafe patch."
           }
