@@ -1,0 +1,86 @@
+name: Build TuJiang LIVE LASER STUDIO Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "TUJIANG-LIVE-LASER-STUDIO-1.6.2-ENGINEERING-PATCH.zip"
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify and extract engineering package
+        shell: pwsh
+        run: |
+          $archive = Join-Path $PWD "TUJIANG-LIVE-LASER-STUDIO-1.6.2-ENGINEERING-PATCH.zip"
+          if (!(Test-Path $archive)) {
+            throw "Missing engineering archive: $archive"
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $PWD "project") -Force
+          $project = Join-Path $PWD "project/TUJIANG-LIVE-LASER-STUDIO-1.6.1-DELIVERY"
+          if (!(Test-Path (Join-Path $project "package.json"))) {
+            throw "package.json not found in expected project folder."
+          }
+          "PROJECT_DIR=$project" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.16.0"
+          cache: npm
+          cache-dependency-path: project/TUJIANG-LIVE-LASER-STUDIO-1.6.1-DELIVERY/package-lock.json
+
+      - name: Prepare bundled Python and Kokoro voice runtime
+        shell: pwsh
+        run: |
+          Set-Location $env:PROJECT_DIR
+          ./scripts/prepare-windows-bundle.ps1
+
+      - name: Install Node dependencies
+        shell: pwsh
+        run: |
+          Set-Location $env:PROJECT_DIR
+          npm install --no-audit --no-fund
+
+      - name: Run automated regression tests
+        shell: pwsh
+        run: |
+          Set-Location $env:PROJECT_DIR
+          npm test
+
+      - name: Build NSIS installer
+        shell: pwsh
+        run: |
+          Set-Location $env:PROJECT_DIR
+          npm run dist:win
+
+      - name: Generate SHA256 manifest
+        shell: pwsh
+        run: |
+          Set-Location $env:PROJECT_DIR
+          $files = Get-ChildItem -Path release -Filter "*.exe" -File
+          if (!$files -or $files.Count -eq 0) {
+            throw "No Windows installer was generated."
+          }
+          $files | ForEach-Object {
+            $hash = Get-FileHash -Algorithm SHA256 -Path $_.FullName
+            "{0}  {1}" -f $hash.Hash.ToLowerInvariant(), $_.Name
+          } | Set-Content -Encoding ascii release/SHA256SUMS.txt
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TuJiang-LIVE-LASER-STUDIO-1.6.2-Windows-x64
+          path: |
+            project/TUJIANG-LIVE-LASER-STUDIO-1.6.1-DELIVERY/release/*.exe
+            project/TUJIANG-LIVE-LASER-STUDIO-1.6.1-DELIVERY/release/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
